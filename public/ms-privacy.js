@@ -9,6 +9,7 @@
   const gpc=()=>navigator.globalPrivacyControl===true || navigator.doNotTrack==='1';
   function read() {
     try {
+      if(sessionStorage.getItem(key+'_deny')==='1') return null;
       const p=JSON.parse(localStorage.getItem(key));
       if (p && p.v===2 && typeof p.at==='number' && p.at<=Date.now() && Date.now()-p.at<ttl &&
         typeof p.ads==='boolean' && typeof p.analytics==='boolean') return p;
@@ -16,13 +17,13 @@
     return null;
   }
   let choice=read(), dialog, trigger, prompt, loaded=false;
-  const allowed=name=> !!(choice && (name==='ads'||name==='analytics') && choice[name]===true &&
+  const allowed=name=> !!(choice && (name==='ads'||name==='analytics') && c[name]===true && choice[name]===true &&
         choice.at<=Date.now() && Date.now()-choice.at<ttl && !privateRoute() && !gpc());
   function start(){
     if (!allowed('ads') || !c.pixel || loaded) return;
     loaded=true;
     if (!window.fbq) {
-      const fb=function(){if(!allowed('ads')) return; if(fb.callMethod) fb.callMethod.apply(fb,arguments); else fb.queue.push(arguments)};
+      const fb=function(){if(!allowed('ads') && !(arguments[0]==='consent' && arguments[1]==='revoke')) return; if(fb.callMethod) fb.callMethod.apply(fb,arguments); else fb.queue.push(arguments)};
       fb.push=fb; fb.loaded=true; fb.version='2.0'; fb.queue=[];
       window._fbq=window.fbq=fb;
     }
@@ -56,7 +57,16 @@
       try{window.gtag?.('consent','update',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'denied'})}catch{}
     }
     choice=next;
-    if(persist)try {localStorage.setItem(key,JSON.stringify(next))} catch {}
+    if(persist){
+      try { localStorage.setItem(key,JSON.stringify(next)); sessionStorage.removeItem(key+'_deny'); }
+      catch {
+        // A full store must not restore an earlier grant after a withdrawal.
+        try { localStorage.removeItem(key); } catch {}
+        try { sessionStorage.setItem(key+'_deny','1'); } catch {}
+        choice=null;
+      }
+    }
+    scheduleExpiry();
     try{clean()}catch{}
     if(dialog?.open) dialog.close();
     prompt?.remove();
@@ -68,8 +78,21 @@
     apply({v:2,at:Date.now(),analytics:!!(analytics&&c.analytics&&!gpc()),ads:!!(ads&&c.ads&&!gpc())},true);
   }
   window.msPrivacy=Object.freeze({allows:allowed,open:()=>dialog?.showModal()});
-  window.addEventListener('storage',e=>{if(e.key===key||e.key===null)apply(read(),false)});
-  window.addEventListener('pageshow',e=>{if(e.persisted)apply(read(),false)});
+  window.addEventListener('storage',e=>{if(e.key===key||e.key===null)apply(gpc()?null:read(),false)});
+  window.addEventListener('pageshow',e=>{if(e.persisted)apply(gpc()?null:read(),false)});
+  let expiry;
+  function scheduleExpiry(){
+    clearTimeout(expiry);
+    if(!choice || (!choice.ads && !choice.analytics)) return;
+    const left=choice.at+ttl-Date.now();
+    expiry=setTimeout(()=>{
+      const now=Date.now();
+      if(choice && (choice.at>now || now-choice.at>=ttl || gpc())) apply(null,false);
+      else scheduleExpiry();
+    }, Math.min(86400000,Math.max(1,left)));
+  }
+  scheduleExpiry();
+  try{clean()}catch{}
   if (!privateRoute()) { try{start()}catch{} }
   function mount() {
     if (privateRoute()||document.querySelector('#ms-privacy-root')) return;
