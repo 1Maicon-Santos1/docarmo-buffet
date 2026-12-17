@@ -5,3 +5,18 @@ test-results
 playwright-report
 .DS_Store
 *.local
+
+# Local credentials and database copies
+.env
+.env.*
+!.env.example
+!.env.sample
+.vercel/
+*.pem
+*.p12
+*.pfx
+*.key
+*.sqlite*
+*.local.db
+*.sql.gz
+*.dump
